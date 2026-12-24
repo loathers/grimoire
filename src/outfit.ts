@@ -141,7 +141,7 @@ type OutfitConstructorArgs<C> =
  *   }
  * }
  *
- * const outfit = MyOutfit.from(spec, location, null);
+ * const outfit = MyOutfit.from(spec, null, location);
  * const current = MyOutfit.current();
  */
 export class Outfit<C extends OutfitClass<C> | null = null> {
@@ -506,26 +506,28 @@ export class Outfit<C extends OutfitClass<C> | null = null> {
   /**
    * Create an outfit from a spec or libram requirement.
    * @param spec The spec around which to build the outfit.
-   * @param args Constructor arguments followed by the error to throw on failure.
-   * Pass null to return null on failure. Only omit it when passing no constructor arguments.
+   * @param error The error to throw on failure. Pass null to return null instead.
+   * You can omit this parameter when passing no constructor arguments.
+   * @param args Arguments to pass to the outfit constructor.
    */
-  static from<T extends Outfit>(this: Constructor<T, []>, spec: OutfitSpec | Requirement): T | null;
   static from<T extends Outfit, Args extends unknown[]>(
     this: Constructor<T, Args>,
     spec: OutfitSpec | Requirement,
-    ...args: [...constructorArgs: Args, error: Error]
+    error: Error,
+    ...args: Args
   ): T;
   static from<T extends Outfit, Args extends unknown[]>(
     this: Constructor<T, Args>,
     spec: OutfitSpec | Requirement,
-    ...args: [...constructorArgs: Args, error: Error | null]
+    error?: Error | null,
+    ...args: Args
   ): T | null;
-  static from<T extends Outfit>(
-    this: Constructor<T, unknown[]>,
+  static from<T extends Outfit, Args extends unknown[]>(
+    this: Constructor<T, Args>,
     spec: OutfitSpec | Requirement,
-    ...args: unknown[]
+    error: Error | null = null,
+    ...args: Args
   ): T | null {
-    const error = args.pop();
     const outfit = new this(...args);
     if (spec instanceof Requirement) {
       const { forceEquip, preventEquip, bonusEquip, modes } = spec.maximizeOptions;
