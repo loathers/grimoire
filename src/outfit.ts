@@ -106,7 +106,45 @@ const modeableCommands = [
   "jillcandle",
 ] as const;
 
-export class Outfit {
+type Constructor<T, Args extends unknown[]> = new (...args: Args) => T;
+
+type CurrentConstructor<T, Args extends unknown[]> = Constructor<T, Args> & {
+  currentArgs(): Readonly<Args>;
+};
+
+type OutfitClass<C> = Constructor<Outfit, never[]> & {
+  currentArgs(): C extends Constructor<Outfit, infer Args>
+    ? Args extends []
+      ? readonly unknown[]
+      : Readonly<Args>
+    : never;
+};
+
+type OutfitConstructorArgs<C> =
+  C extends Constructor<Outfit, infer Args> ? (Args extends [] ? [] : [cloneArgs: () => Args]) : [];
+
+/**
+ * Subclasses with constructor arguments read them from the existing outfit
+ * when cloning and from the current player state when calling `current()`.
+ *
+ * @example
+ * class MyOutfit extends Outfit<typeof MyOutfit> {
+ *   location: Location;
+ *
+ *   constructor(location: Location) {
+ *     super(() => [this.location]);
+ *     this.location = location;
+ *   }
+ *
+ *   static override currentArgs() {
+ *     return [myLocation()] as const;
+ *   }
+ * }
+ *
+ * const outfit = MyOutfit.from(spec, null, location);
+ * const current = MyOutfit.current();
+ */
+export class Outfit<C extends OutfitClass<C> | null = null> {
   equips: Map<Slot, Item> = new Map<Slot, Item>();
   riders: Map<Slot, Familiar> = new Map<Slot, Familiar>();
   modes: Modes = {};
@@ -117,15 +155,29 @@ export class Outfit {
   bonuses = new Map<Item, number>();
   private postActions: (() => void)[] = [];
   private preActions: (() => void)[] = [];
+  private readonly cloneArgs: () => unknown[];
+
+  constructor(...[cloneArgs]: OutfitConstructorArgs<C>) {
+    this.cloneArgs = cloneArgs ?? (() => []);
+  }
+
+  /**
+   * Read the constructor arguments for a snapshot of the current player state.
+   */
+  static currentArgs(): readonly unknown[] {
+    return [];
+  }
 
   /**
    * Create an outfit from your current player state.
    */
-  static current(): Outfit {
-    const outfit = new Outfit();
+  static current<T extends Outfit>(this: Constructor<T, []>): T;
+  static current<T extends Outfit, Args extends unknown[]>(this: CurrentConstructor<T, Args>): T;
+  static current<T extends Outfit, Args extends unknown[]>(this: CurrentConstructor<T, Args>): T {
+    const outfit = new this(...this.currentArgs());
 
     const familiar = myFamiliar();
-    if (outfit.equip(familiar)) {
+    if (!outfit.equip(familiar)) {
       throw `Failed to create outfit from current state (expected: familiar ${familiar})`;
     }
 
@@ -452,33 +504,40 @@ export class Outfit {
   }
 
   /**
-   * Create a new outfit that confirms to a given spec. Return null if the outfit cannot be successfully created as such
+   * Create an outfit from a spec or libram requirement.
    * @param spec The spec around which to build the outfit.
-   * @param error An error to throw if we fail to equip the outfit; if this parameter is null, the return type will be Outfit | null
-   * @returns A new outfit containing the inputted spec, or null if that is impossible.
+   * @param error The error to throw on failure. Pass null to return null instead.
+   * You can omit this parameter when passing no constructor arguments.
+   * @param args Arguments to pass to the outfit constructor.
    */
-  static from(spec: OutfitSpec | Requirement): Outfit | null;
-  static from(spec: OutfitSpec | Requirement, error: null): Outfit | null;
-  static from(spec: OutfitSpec | Requirement, error: Error): Outfit;
-  static from(spec: OutfitSpec | Requirement, error: Error | null = null): Outfit | null {
-    const outfit = new Outfit();
-
+  static from<T extends Outfit, Args extends unknown[]>(
+    this: Constructor<T, Args>,
+    spec: OutfitSpec | Requirement,
+    error: Error,
+    ...args: Args
+  ): T;
+  static from<T extends Outfit, Args extends unknown[]>(
+    this: Constructor<T, Args>,
+    spec: OutfitSpec | Requirement,
+    error?: Error | null,
+    ...args: Args
+  ): T | null;
+  static from<T extends Outfit, Args extends unknown[]>(
+    this: Constructor<T, Args>,
+    spec: OutfitSpec | Requirement,
+    error: Error | null = null,
+    ...args: Args
+  ): T | null {
+    const outfit = new this(...args);
     if (spec instanceof Requirement) {
-      const result: OutfitSpec = {};
-      result.modifier = spec.maximizeParameters;
-      if (spec.maximizeOptions.forceEquip?.length) {
-        result.equip = spec.maximizeOptions.forceEquip;
-      }
-      result.avoid = spec.maximizeOptions.preventEquip;
-      result.bonuses = spec.maximizeOptions.bonusEquip;
-      if (spec.maximizeOptions.modes) {
-        result.modes = convertFromLibramModes(spec.maximizeOptions.modes);
-      }
-      // Not sure if this is necessary
-      const cleanedResult = Object.fromEntries(
-        [...Object.entries(result)].filter(([, v]) => v !== undefined),
-      );
-      return Outfit.from(cleanedResult);
+      const { forceEquip, preventEquip, bonusEquip, modes } = spec.maximizeOptions;
+      spec = {
+        modifier: spec.maximizeParameters,
+        equip: forceEquip,
+        avoid: preventEquip,
+        bonuses: bonusEquip,
+        modes: modes && convertFromLibramModes(modes),
+      };
     }
 
     const success = outfit.equip(spec);
@@ -804,20 +863,22 @@ export class Outfit {
   }
 
   /**
-   * Build an Outfit identical to this outfit.
+   * Copy the outfit into a new instance of the same class.
    */
-  clone(): Outfit {
-    const result = new Outfit();
+  clone(): this {
+    const OutfitClass = this.constructor as Constructor<this, unknown[]>;
+    const result = new OutfitClass(...this.cloneArgs());
     result.equips = new Map(this.equips);
     result.skipDefaults = this.skipDefaults;
     result.familiar = this.familiar;
     result.modifier = [...this.modifier];
     result.avoid = [...this.avoid];
     result.modes = { ...this.modes };
+    if (this.modes.retrocape) result.modes.retrocape = [...this.modes.retrocape];
     result.riders = new Map(this.riders);
     result.bonuses = new Map(this.bonuses);
-    result.beforeDress(...this.preActions);
-    result.afterDress(...this.postActions);
+    result.preActions = [...this.preActions];
+    result.postActions = [...this.postActions];
     return result;
   }
 
