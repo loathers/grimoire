@@ -9,11 +9,14 @@ type QuestContext<T> = [T] extends [Pick<Task<never, infer Context>, "ready" | "
   ? Context
   : never;
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type Quest<T extends Pick<Task<any, any>, "ready" | "completed"> = Task> = {
+export type Quest<
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  T extends Pick<Task<any, any>, "ready" | "completed"> = Task,
+  Context = QuestContext<T>,
+> = {
   name: string;
-  completed?: (ctx: QuestContext<T>) => boolean;
-  ready?: (ctx: QuestContext<T>) => boolean;
+  completed?: (ctx: Context) => boolean;
+  ready?: (ctx: Context) => boolean;
   tasks: T[];
 };
 
