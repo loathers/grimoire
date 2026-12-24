@@ -92,7 +92,10 @@ type ModifierSpec = string | OutfitModifiers;
 function modifierEntries(modifiers: OutfitModifiers) {
   // A libram Modifiers object can also contain strings and arrays the maximizer can't use.
   return Object.entries(modifiers).filter(
-    ([name, value]) => !Array.isArray(value) && (typeof value !== "string" || name === "Outfit"),
+    ([name, value]) =>
+      value !== undefined &&
+      !Array.isArray(value) &&
+      (typeof value !== "string" || name === "Outfit"),
   );
 }
 
@@ -162,7 +165,7 @@ export class Outfit {
   familiar?: Familiar;
   /** Raw maximizer expressions. */
   modifier: string[] = [];
-  /** Structured objectives. Later specs replace earlier values for the same key. */
+  /** Structured objectives. Later specs override earlier values only for defined entries. */
   modifierMap: OutfitModifiers = {};
   avoid: Item[] = [];
   bonuses = new Map<Item, number>();
@@ -687,7 +690,8 @@ export class Outfit {
     this.preActions.push(...actions);
   }
 
-  private maximizeParameters(): string[] {
+  /** Return a snapshot of the raw and structured objectives as maximizer expressions. */
+  public maximizeParameters(): string[] {
     const parameters = [...this.modifier];
     for (const [name, value] of modifierEntries(this.modifierMap)) {
       if (typeof value === "number") {
@@ -902,7 +906,8 @@ export class Outfit {
    */
   spec(): OutfitSpec {
     const modifier: ModifierSpec[] = [...this.modifier];
-    if (Object.keys(this.modifierMap).length) modifier.push(copyModifiers(this.modifierMap));
+    const modifierMap = copyModifiers(this.modifierMap);
+    if (Object.keys(modifierMap).length) modifier.push(modifierMap);
     const result: OutfitSpec = {
       modifier,
       avoid: [...this.avoid],
