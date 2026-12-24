@@ -12,6 +12,7 @@
     "noFallthroughCasesInSwitch": true,
     "noImplicitReturns": true,
     "pretty": true,
+    "skipLibCheck": true,
     "strict": true,
     "target": "es2018",
     "moduleResolution": "node",

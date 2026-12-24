@@ -330,7 +330,6 @@ export class CombatStrategy<A extends string = never, Context = void> {
         return this.action(action, monsters);
       };
     }
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return CombatStrategyWithActions as unknown as Constructor<CombatStrategyWith<A>>;
   }
 }
