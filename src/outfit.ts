@@ -29,9 +29,12 @@ import {
   $slots,
   $stat,
   applyModes,
+  BooleanModifier,
+  booleanModifiers,
   get,
   have,
   Modes as LibramModes,
+  NumericModifier,
   Requirement,
 } from "libram";
 
@@ -60,12 +63,60 @@ export type RiderSlot = (typeof riderSlots)[number];
 
 export type OutfitRiders = Partial<{ [slot in RiderSlot]: Familiar | Familiar[] }>;
 
+const booleanModifierNames = new Set<string>(booleanModifiers);
+
+type MaximizerNumericModifier = NumericModifier | "Clowniness" | "Raveosity" | "Surgeonosity";
+
+export type NumericObjective = {
+  /** Score per point of the modifier. Defaults to 1. */
+  weight?: number;
+  /** Require at least this much of the modifier. */
+  min?: number;
+  /** Stop awarding points above this value. */
+  max?: number;
+};
+
+/**
+ * Numeric modifiers accept a weight or an objective with limits.
+ * For boolean modifiers, true requires the modifier and false forbids it.
+ * A number awards that many points per equipped item with the modifier (`modbonus`).
+ * Use `Outfit` to require a named outfit.
+ */
+export type OutfitModifiers = Partial<
+  Record<MaximizerNumericModifier, number | NumericObjective> &
+    Record<BooleanModifier, boolean | number> & { Outfit: string }
+>;
+
+type ModifierSpec = string | OutfitModifiers;
+
+function modifierEntries(modifiers: OutfitModifiers) {
+  // A libram Modifiers object can also contain strings and arrays the maximizer can't use.
+  return Object.entries(modifiers).filter(
+    ([name, value]) =>
+      value !== undefined &&
+      !Array.isArray(value) &&
+      (typeof value !== "string" || name === "Outfit"),
+  );
+}
+
+function copyModifiers(
+  modifiers: OutfitModifiers,
+  destination: OutfitModifiers = {},
+): OutfitModifiers {
+  const target: Record<string, OutfitModifiers[keyof OutfitModifiers]> = destination;
+  for (const [name, value] of modifierEntries(modifiers)) {
+    target[name] = typeof value === "object" ? { ...value } : value;
+  }
+  return destination;
+}
+
 export type Equippable = Item | Familiar | OutfitSpec | Item[] | Outfit;
 
 export interface OutfitSpec extends OutfitEquips {
   equip?: Item[]; // Items to be equipped in any slot
   modes?: Modes; // Modes to set on particular items
-  modifier?: string | string[]; // Modifier to maximize
+  /** Mix raw expressions and typed objectives, e.g. `[{ "Cold Resistance": { min: 5 } }, "-tie"]`. */
+  modifier?: ModifierSpec | ModifierSpec[];
   familiar?: Familiar; // Familiar to use
   avoid?: Item[]; // Items that cause issues and so should not be equipped
   skipDefaults?: boolean; // Do not equip default equipment; fully maximize
@@ -150,7 +201,10 @@ export class Outfit<C extends OutfitClass<C> | null = null> {
   modes: Modes = {};
   skipDefaults = false;
   familiar?: Familiar;
+  /** Raw maximizer expressions. */
   modifier: string[] = [];
+  /** Structured objectives. Later specs override earlier values only for defined entries. */
+  modifierMap: OutfitModifiers = {};
   avoid: Item[] = [];
   bonuses = new Map<Item, number>();
   private postActions: (() => void)[] = [];
@@ -436,8 +490,11 @@ export class Outfit<C extends OutfitClass<C> | null = null> {
     this.avoid.push(...(spec?.avoid ?? []));
     this.skipDefaults = this.skipDefaults || (spec.skipDefaults ?? false);
     if (spec.modifier) {
-      if (Array.isArray(spec.modifier)) this.modifier.push(...spec.modifier);
-      else this.modifier.push(spec.modifier);
+      const modifiers = Array.isArray(spec.modifier) ? spec.modifier : [spec.modifier];
+      for (const modifier of modifiers) {
+        if (typeof modifier === "string") this.modifier.push(modifier);
+        else copyModifiers(modifier, this.modifierMap);
+      }
     }
     if (spec.modes) {
       if (!this.setModes(spec.modes)) {
@@ -692,6 +749,27 @@ export class Outfit<C extends OutfitClass<C> | null = null> {
     this.preActions.push(...actions);
   }
 
+  /** Return a snapshot of the raw and structured objectives as maximizer expressions. */
+  public maximizeParameters(): string[] {
+    const parameters = [...this.modifier];
+    for (const [name, value] of modifierEntries(this.modifierMap)) {
+      if (typeof value === "number") {
+        const objective = booleanModifierNames.has(name) ? `modbonus ${name}` : name;
+        parameters.push(`${value} ${objective}`);
+      } else if (typeof value === "boolean") parameters.push(`${value ? "+" : "-"}${name}`);
+      else if (typeof value === "string") parameters.push(`"outfit ${value}"`);
+      else if (typeof value === "object") {
+        const { weight = 1, min, max } = value;
+        // Libram sorts objectives, so keep the limits together with their modifier.
+        let objective = `${weight} ${name}`;
+        if (min !== undefined) objective += ` ${min} min`;
+        if (max !== undefined) objective += ` ${max} max`;
+        parameters.push(objective);
+      }
+    }
+    return parameters;
+  }
+
   /**
    * Equip this outfit.
    */
@@ -789,9 +867,10 @@ export class Outfit<C extends OutfitClass<C> | null = null> {
 
     // Remaining slots are filled by the maximizer
     const modes = convertToLibramModes(this.modes);
-    if (this.modifier.length > 0 || [...this.bonuses].filter(([, value]) => value).length > 0) {
+    const parameters = this.maximizeParameters();
+    if (parameters.length > 0 || [...this.bonuses].filter(([, value]) => value).length > 0) {
       const allRequirements = [
-        new Requirement(this.modifier, {
+        new Requirement(parameters, {
           forceEquip: [...this.equips]
             .filter(
               ([slot, item]) =>
@@ -815,7 +894,7 @@ export class Outfit<C extends OutfitClass<C> | null = null> {
           return;
         } else throw new Error("Failed to maximize properly!");
       }
-      logprint(`Maximize: ${this.modifier}`);
+      logprint(`Maximize: ${parameters}`);
     }
 
     // Set the modes of any equipped items.
@@ -872,6 +951,7 @@ export class Outfit<C extends OutfitClass<C> | null = null> {
     result.skipDefaults = this.skipDefaults;
     result.familiar = this.familiar;
     result.modifier = [...this.modifier];
+    copyModifiers(this.modifierMap, result.modifierMap);
     result.avoid = [...this.avoid];
     result.modes = { ...this.modes };
     if (this.modes.retrocape) result.modes.retrocape = [...this.modes.retrocape];
@@ -886,8 +966,11 @@ export class Outfit<C extends OutfitClass<C> | null = null> {
    * Build an OutfitSpec identical to this outfit.
    */
   spec(): OutfitSpec {
+    const modifier: ModifierSpec[] = [...this.modifier];
+    const modifierMap = copyModifiers(this.modifierMap);
+    if (Object.keys(modifierMap).length) modifier.push(modifierMap);
     const result: OutfitSpec = {
-      modifier: [...this.modifier],
+      modifier,
       avoid: [...this.avoid],
       skipDefaults: this.skipDefaults,
       modes: { ...this.modes },
