@@ -5,7 +5,15 @@ import { CombatStrategy } from "./combat";
 import { Limit } from "./limit";
 import { Outfit, OutfitSpec } from "./outfit";
 
-export type Quest<T, Context = void> = {
+type QuestContext<T> = [T] extends [Pick<Task<never, infer Context>, "ready" | "completed">]
+  ? Context
+  : never;
+
+export type Quest<
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  T extends Pick<Task<any, any>, "ready" | "completed"> = Task,
+  Context = QuestContext<T>,
+> = {
   name: string;
   completed?: (ctx: Context) => boolean;
   ready?: (ctx: Context) => boolean;
@@ -59,14 +67,16 @@ export type StrictCombatTask<
   Context = void,
   C extends CombatStrategy<A, Context> = CombatStrategy<A, Context>,
   O extends OutfitSpec | Outfit = OutfitSpec | Outfit,
+  CombatExtra = unknown,
+  NonCombatExtra = unknown,
 > = Omit<Task<A, Context>, "do" | "combat" | "outfit"> &
   (
-    | {
+    | ({
         do: Delayed<Location, [Context]> | ((context: Context) => void);
         combat: C;
         outfit: Delayed<O, [Context]>;
-      }
-    | { do: () => void; outfit?: Delayed<O, [Context]> }
+      } & CombatExtra)
+    | ({ do: () => void; outfit?: Delayed<O, [Context]>; combat?: never } & NonCombatExtra)
   );
 
 /**

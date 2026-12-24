@@ -1,5 +1,8 @@
 import { Quest, Task } from "./task";
 
+type RoutableTask = Pick<Task, "name" | "after">;
+type QuestTask<Context> = RoutableTask & Pick<Task<never, Context>, "ready" | "completed">;
+
 /**
  * Extract a list of tasks from the provided quests.
  *
@@ -17,10 +20,19 @@ import { Quest, Task } from "./task";
  * @returns A list of tasks from the input quests (with updated properties).
  */
 export function getTasks<
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  T extends QuestTask<any> = Task,
+>(quests: Quest<T>[], implicitAfter?: boolean, verifyTaskDependencies?: boolean): T[];
+export function getTasks<
   A extends string,
   Context = never,
-  T extends Task<A, Context> = Task<A, Context>,
->(quests: Quest<T, Context>[], implicitAfter = false, verifyTaskDependencies = true): T[] {
+  T extends QuestTask<Context> = Task<A, Context>,
+>(quests: Quest<T, Context>[], implicitAfter?: boolean, verifyTaskDependencies?: boolean): T[];
+export function getTasks<Context, T extends QuestTask<Context>>(
+  quests: Quest<T, Context>[],
+  implicitAfter = false,
+  verifyTaskDependencies = true,
+): T[] {
   const result: T[] = [];
   for (const quest of quests) {
     const questCompleted = quest.completed;
@@ -54,7 +66,11 @@ export function getTasks<
   return result;
 }
 
-export function verifyDependencies<A extends string, Context = void>(tasks: Task<A, Context>[]) {
+export function verifyDependencies<T extends RoutableTask = Task>(tasks: T[]): T[];
+export function verifyDependencies<A extends string, Context = void>(
+  tasks: Task<A, Context>[],
+): Task<A, Context>[];
+export function verifyDependencies<T extends RoutableTask>(tasks: T[]): T[] {
   // Verify the dependency names of all tasks
   const names = new Set<string>();
   for (const task of tasks) names.add(task.name);
@@ -68,11 +84,21 @@ export function verifyDependencies<A extends string, Context = void>(tasks: Task
   return tasks;
 }
 
+export function orderByRoute<T extends RoutableTask = Task>(
+  tasks: T[],
+  routing: string[],
+  ignore_missing_tasks?: boolean,
+): T[];
 export function orderByRoute<
   A extends string,
   Context = void,
   T extends Task<A, Context> = Task<A, Context>,
->(tasks: T[], routing: string[], ignore_missing_tasks?: boolean): T[] {
+>(tasks: T[], routing: string[], ignore_missing_tasks?: boolean): T[];
+export function orderByRoute<T extends RoutableTask>(
+  tasks: T[],
+  routing: string[],
+  ignore_missing_tasks?: boolean,
+): T[] {
   const priorities = new Map<string, [number, T]>();
   for (const task of tasks) {
     priorities.set(task.name, [1000, task]);
